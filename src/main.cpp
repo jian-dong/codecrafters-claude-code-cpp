@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -81,7 +82,30 @@ int main(int argc, char* argv[]) {
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     std::cerr << "Logs from your program will appear here!" << std::endl;
 
-    std::cout << result["choices"][0]["message"]["content"].get<std::string>();
+    const json& message = result["choices"][0]["message"];
+
+    if (message.contains("tool_calls") && !message["tool_calls"].empty()) {
+        const json& function = message["tool_calls"][0]["function"];
+        const std::string function_name = function["name"].get<std::string>();
+
+        if (function_name != "Read") {
+            std::cerr << "Unsupported tool: " << function_name << std::endl;
+            return 1;
+        }
+
+        const json arguments = json::parse(function["arguments"].get<std::string>());
+        const std::string file_path = arguments["file_path"].get<std::string>();
+        std::ifstream file(file_path, std::ios::binary);
+
+        if (!file) {
+            std::cerr << "Unable to read file: " << file_path << std::endl;
+            return 1;
+        }
+
+        std::cout << file.rdbuf();
+    } else {
+        std::cout << message["content"].get<std::string>();
+    }
 
     return 0;
 }
