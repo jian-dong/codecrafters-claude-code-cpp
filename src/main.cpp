@@ -54,6 +54,27 @@ int main(int argc, char* argv[]) {
                     {"required", json::array({"file_path"})}
                 }}
             }}
+        },
+        {
+            {"type", "function"},
+            {"function", {
+                {"name", "Write"},
+                {"description", "Write content to a file"},
+                {"parameters", {
+                    {"type", "object"},
+                    {"required", json::array({"file_path", "content"})},
+                    {"properties", {
+                        {"file_path", {
+                            {"type", "string"},
+                            {"description", "The path of the file to write to"}
+                        }},
+                        {"content", {
+                            {"type", "string"},
+                            {"description", "The content to write to the file"}
+                        }}
+                    }}
+                }}
+            }}
         }
     });
 
@@ -99,27 +120,48 @@ int main(int argc, char* argv[]) {
         for (const json& tool_call : message["tool_calls"]) {
             const json& function = tool_call["function"];
             const std::string function_name = function["name"].get<std::string>();
+            const json arguments = json::parse(function["arguments"].get<std::string>());
+            const std::string file_path = arguments["file_path"].get<std::string>();
+            std::string tool_result;
 
-            if (function_name != "Read") {
+            if (function_name == "Read") {
+                std::ifstream file(file_path, std::ios::binary);
+
+                if (!file) {
+                    std::cerr << "Unable to read file: " << file_path << std::endl;
+                    return 1;
+                }
+
+                std::ostringstream contents;
+                contents << file.rdbuf();
+                tool_result = contents.str();
+            } else if (function_name == "Write") {
+                const std::string content = arguments["content"].get<std::string>();
+                std::ofstream file(file_path, std::ios::binary | std::ios::trunc);
+
+                if (!file) {
+                    std::cerr << "Unable to write file: " << file_path << std::endl;
+                    return 1;
+                }
+
+                file.write(content.data(), static_cast<std::streamsize>(content.size()));
+                file.close();
+
+                if (!file) {
+                    std::cerr << "Unable to write file: " << file_path << std::endl;
+                    return 1;
+                }
+
+                tool_result = "Successfully wrote file: " + file_path;
+            } else {
                 std::cerr << "Unsupported tool: " << function_name << std::endl;
                 return 1;
             }
 
-            const json arguments = json::parse(function["arguments"].get<std::string>());
-            const std::string file_path = arguments["file_path"].get<std::string>();
-            std::ifstream file(file_path, std::ios::binary);
-
-            if (!file) {
-                std::cerr << "Unable to read file: " << file_path << std::endl;
-                return 1;
-            }
-
-            std::ostringstream contents;
-            contents << file.rdbuf();
             messages.push_back({
                 {"role", "tool"},
                 {"tool_call_id", tool_call["id"]},
-                {"content", contents.str()}
+                {"content", tool_result}
             });
         }
     }
