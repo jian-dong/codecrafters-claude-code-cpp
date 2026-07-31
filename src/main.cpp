@@ -1,3 +1,5 @@
+#include <array>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -6,6 +8,7 @@
 
 #include <cpr/cpr.h>
 #include <nlohmann/json.hpp>
+#include <sys/wait.h>
 
 using json = nlohmann::json;
 
@@ -75,6 +78,23 @@ int main(int argc, char* argv[]) {
                     }}
                 }}
             }}
+        },
+        {
+            {"type", "function"},
+            {"function", {
+                {"name", "Bash"},
+                {"description", "Execute a shell command"},
+                {"parameters", {
+                    {"type", "object"},
+                    {"required", json::array({"command"})},
+                    {"properties", {
+                        {"command", {
+                            {"type", "string"},
+                            {"description", "The command to execute"}
+                        }}
+                    }}
+                }}
+            }}
         }
     });
 
@@ -121,10 +141,10 @@ int main(int argc, char* argv[]) {
             const json& function = tool_call["function"];
             const std::string function_name = function["name"].get<std::string>();
             const json arguments = json::parse(function["arguments"].get<std::string>());
-            const std::string file_path = arguments["file_path"].get<std::string>();
             std::string tool_result;
 
             if (function_name == "Read") {
+                const std::string file_path = arguments["file_path"].get<std::string>();
                 std::ifstream file(file_path, std::ios::binary);
 
                 if (!file) {
@@ -136,6 +156,7 @@ int main(int argc, char* argv[]) {
                 contents << file.rdbuf();
                 tool_result = contents.str();
             } else if (function_name == "Write") {
+                const std::string file_path = arguments["file_path"].get<std::string>();
                 const std::string content = arguments["content"].get<std::string>();
                 std::ofstream file(file_path, std::ios::binary | std::ios::trunc);
 
@@ -153,6 +174,30 @@ int main(int argc, char* argv[]) {
                 }
 
                 tool_result = "Successfully wrote file: " + file_path;
+            } else if (function_name == "Bash") {
+                const std::string command = arguments["command"].get<std::string>();
+                FILE* pipe = popen((command + " 2>&1").c_str(), "r");
+
+                if (pipe == nullptr) {
+                    tool_result = "Failed to start command";
+                } else {
+                    std::array<char, 4096> buffer{};
+                    std::size_t bytes_read;
+
+                    while ((bytes_read = std::fread(buffer.data(), 1, buffer.size(), pipe)) > 0) {
+                        tool_result.append(buffer.data(), bytes_read);
+                    }
+
+                    const int status = pclose(pipe);
+                    if (status == -1) {
+                        tool_result = "Failed to obtain command status\n" + tool_result;
+                    } else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+                        const std::string exit_status = WIFEXITED(status)
+                            ? std::to_string(WEXITSTATUS(status))
+                            : "unknown";
+                        tool_result = "Command failed with exit code " + exit_status + "\n" + tool_result;
+                    }
+                }
             } else {
                 std::cerr << "Unsupported tool: " << function_name << std::endl;
                 return 1;
