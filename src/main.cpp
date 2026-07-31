@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 
 #include <cpr/cpr.h>
@@ -32,80 +33,94 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    json request_body = {
-        {"model", "anthropic/claude-haiku-4.5"},
-        {"messages", json::array({
-            {{"role", "user"}, {"content", prompt}}
-        })},
-        {"tools", json::array({
-            {
-                {"type", "function"},
-                {"function", {
-                    {"name", "Read"},
-                    {"description", "Read and return the contents of a file"},
-                    {"parameters", {
-                        {"type", "object"},
-                        {"properties", {
-                            {"file_path", {
-                                {"type", "string"},
-                                {"description", "The path to the file to read"}
-                            }}
-                        }},
-                        {"required", json::array({"file_path"})}
-                    }}
+    json messages = json::array({
+        {{"role", "user"}, {"content", prompt}}
+    });
+
+    const json tools = json::array({
+        {
+            {"type", "function"},
+            {"function", {
+                {"name", "Read"},
+                {"description", "Read and return the contents of a file"},
+                {"parameters", {
+                    {"type", "object"},
+                    {"properties", {
+                        {"file_path", {
+                            {"type", "string"},
+                            {"description", "The path to the file to read"}
+                        }}
+                    }},
+                    {"required", json::array({"file_path"})}
                 }}
-            }
-        })}
-    };
-
-    cpr::Response response = cpr::Post(
-        cpr::Url{base_url + "/chat/completions"},
-        cpr::Header{
-            {"Authorization", "Bearer " + api_key},
-            {"Content-Type", "application/json"}
-        },
-        cpr::Body{request_body.dump()}
-    );
-
-    if (response.status_code != 200) {
-        std::cerr << "HTTP error: " << response.status_code << std::endl;
-        return 1;
-    }
-
-    json result = json::parse(response.text);
-
-    if (!result.contains("choices") || result["choices"].empty()) {
-        std::cerr << "No choices in response" << std::endl;
-        return 1;
-    }
+            }}
+        }
+    });
 
     // You can use print statements as follows for debugging, they'll be visible when running tests.
     std::cerr << "Logs from your program will appear here!" << std::endl;
 
-    const json& message = result["choices"][0]["message"];
+    while (true) {
+        const json request_body = {
+            {"model", "anthropic/claude-haiku-4.5"},
+            {"messages", messages},
+            {"tools", tools}
+        };
 
-    if (message.contains("tool_calls") && !message["tool_calls"].empty()) {
-        const json& function = message["tool_calls"][0]["function"];
-        const std::string function_name = function["name"].get<std::string>();
+        cpr::Response response = cpr::Post(
+            cpr::Url{base_url + "/chat/completions"},
+            cpr::Header{
+                {"Authorization", "Bearer " + api_key},
+                {"Content-Type", "application/json"}
+            },
+            cpr::Body{request_body.dump()}
+        );
 
-        if (function_name != "Read") {
-            std::cerr << "Unsupported tool: " << function_name << std::endl;
+        if (response.status_code != 200) {
+            std::cerr << "HTTP error: " << response.status_code << std::endl;
             return 1;
         }
 
-        const json arguments = json::parse(function["arguments"].get<std::string>());
-        const std::string file_path = arguments["file_path"].get<std::string>();
-        std::ifstream file(file_path, std::ios::binary);
+        json result = json::parse(response.text);
 
-        if (!file) {
-            std::cerr << "Unable to read file: " << file_path << std::endl;
+        if (!result.contains("choices") || result["choices"].empty()) {
+            std::cerr << "No choices in response" << std::endl;
             return 1;
         }
 
-        std::cout << file.rdbuf();
-    } else {
-        std::cout << message["content"].get<std::string>();
+        const json& message = result["choices"][0]["message"];
+        messages.push_back(message);
+
+        if (!message.contains("tool_calls") || message["tool_calls"].empty()) {
+            std::cout << message["content"].get<std::string>();
+            return 0;
+        }
+
+        for (const json& tool_call : message["tool_calls"]) {
+            const json& function = tool_call["function"];
+            const std::string function_name = function["name"].get<std::string>();
+
+            if (function_name != "Read") {
+                std::cerr << "Unsupported tool: " << function_name << std::endl;
+                return 1;
+            }
+
+            const json arguments = json::parse(function["arguments"].get<std::string>());
+            const std::string file_path = arguments["file_path"].get<std::string>();
+            std::ifstream file(file_path, std::ios::binary);
+
+            if (!file) {
+                std::cerr << "Unable to read file: " << file_path << std::endl;
+                return 1;
+            }
+
+            std::ostringstream contents;
+            contents << file.rdbuf();
+            messages.push_back({
+                {"role", "tool"},
+                {"tool_call_id", tool_call["id"]},
+                {"content", contents.str()}
+            });
+        }
     }
-
-    return 0;
 }
