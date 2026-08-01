@@ -16,7 +16,7 @@ calling, agent loop, and how to integrate multiple tools into an AI assistant.
 
 # Passing the first stage
 
-The entry point for your `claude-code` implementation is in `src/main.cpp`.
+The entry point for your `claude-code` implementation is in `src/main.cc`.
 Study and uncomment the relevant code, and submit to pass the first stage:
 
 ```sh
@@ -29,6 +29,6 @@ Note: This section is for stages 2 and beyond.
 
 1. Ensure you have `cmake` installed locally.
 2. Run `./your_program.sh` to run your program, which is implemented in
-   `src/main.cpp`.
+   `src/main.cc`.
 3. Run `codecrafters submit` to submit your solution to CodeCrafters. Test
    output will be streamed to your terminal.

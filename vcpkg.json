@@ -1,6 +1,13 @@
 {
     "dependencies": [
+        "json-schema-validator",
         "cpr",
         "nlohmann-json"
+    ],
+    "overrides": [
+        {
+            "name": "json-schema-validator",
+            "version": "2.4.0"
+        }
     ]
 }
